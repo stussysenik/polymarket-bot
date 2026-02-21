@@ -88,6 +88,7 @@ run_auth() {
       -H "KALSHI-ACCESS-TIMESTAMP: $AUTH_TS" \
       -w '\nHTTP %{http_code} time_total=%{time_total}s\n')"
   fi
+  LAST_RESP="$resp"
   echo "===== $name =====" >> "$OUT"
   printf '%s\n\n' "$resp" >> "$OUT"
   line="$(printf '%s\n' "$resp" | tail -n1)"
@@ -139,5 +140,28 @@ print(json.dumps({
 PY
 )"
 run_auth "auth.order.create" "POST" "/trade-api/v2/portfolio/orders" "$BASE_URL/portfolio/orders" "$ORDER_PAYLOAD"
+
+ORDER_ID="$(python3 - "$LAST_RESP" <<'PY'
+import json,sys
+text=sys.argv[1].strip().split("\nHTTP ",1)[0]
+try:
+    obj=json.loads(text)
+except Exception:
+    print("")
+    raise SystemExit
+print((obj.get("order") or {}).get("order_id",""))
+PY
+)"
+
+if [[ -n "$ORDER_ID" ]]; then
+  run_auth "auth.order.get" "GET" "/trade-api/v2/portfolio/orders/$ORDER_ID" "$BASE_URL/portfolio/orders/$ORDER_ID"
+  run_auth "auth.order.cancel" "DELETE" "/trade-api/v2/portfolio/orders/$ORDER_ID" "$BASE_URL/portfolio/orders/$ORDER_ID"
+fi
+
+BAD_TICKER_PAYLOAD='{"ticker":"REAL_TICKER","action":"buy","side":"yes","count":1,"yes_price":10,"client_order_id":"bad-ticker-'"$TS"'"}'
+run_auth "auth.negative.market_not_found" "POST" "/trade-api/v2/portfolio/orders" "$BASE_URL/portfolio/orders" "$BAD_TICKER_PAYLOAD"
+
+BAD_PRICE_PAYLOAD='{"ticker":"'"$TICKER"'","action":"buy","side":"yes","count":1,"yes_price":0,"client_order_id":"bad-price-'"$TS"'"}'
+run_auth "auth.negative.invalid_price" "POST" "/trade-api/v2/portfolio/orders" "$BASE_URL/portfolio/orders" "$BAD_PRICE_PAYLOAD"
 
 echo "result_file=$OUT"
