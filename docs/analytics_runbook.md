@@ -7,6 +7,10 @@
 
 ## 2) Core commands
 
+- Run reproducible API smoke matrix (public + signed + negative cases):
+  - `set -a; source .env.local; set +a`
+  - `scripts/kalshi_api_matrix.sh`
+  - Output artifact: `logs/api_matrix_<UTC>.txt`
 - Probe endpoint latency:
   - `python3 -m kalshi_demo.cli latency --runs 20`
 - Run 15-minute dry-run soak:
