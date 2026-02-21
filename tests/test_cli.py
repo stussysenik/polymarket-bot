@@ -77,6 +77,116 @@ class CliTests(unittest.TestCase):
         self.assertEqual(printed, ["FRAME", "FRAME"])
         self.assertEqual(sleep_calls, [0.1])
 
+    def test_stream_replay_json_mode(self) -> None:
+        printed = []
+        args = argparse.Namespace(
+            base_url="https://demo-api.kalshi.co",
+            channels=["ticker"],
+            tickers=[],
+            duration=5.0,
+            max_messages=2,
+            reconnect_attempts=1,
+            reconnect_backoff=0.1,
+            recv_timeout=1.0,
+            replay_file="replay.jsonl",
+            log_file="",
+            json_output=True,
+        )
+        code = cli._run_stream(
+            args,
+            printer=printed.append,
+            replay_loader=lambda _path, limit: [
+                {
+                    "ts": "2026-02-21T00:00:00Z",
+                    "type": "ticker",
+                    "market_ticker": "ABC-YES",
+                    "yes_bid": 10,
+                    "yes_ask": 90,
+                }
+            ][:limit],
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(len(printed), 1)
+        self.assertIn('"mode": "replay"', printed[0])
+        self.assertIn('"count": 1', printed[0])
+
+    def test_stream_live_requires_env_keys(self) -> None:
+        printed = []
+        args = argparse.Namespace(
+            base_url="https://demo-api.kalshi.co",
+            channels=["ticker"],
+            tickers=[],
+            duration=5.0,
+            max_messages=2,
+            reconnect_attempts=1,
+            reconnect_backoff=0.1,
+            recv_timeout=1.0,
+            replay_file="",
+            log_file="",
+            json_output=False,
+        )
+        code = cli._run_stream(args, env={}, printer=printed.append)
+        self.assertEqual(code, 2)
+        self.assertIn("must be set", printed[0])
+
+    def test_stream_live_invokes_runner(self) -> None:
+        printed = []
+        called = {}
+        args = argparse.Namespace(
+            base_url="https://demo-api.kalshi.co",
+            channels=["ticker"],
+            tickers=["ABC-YES"],
+            duration=3.0,
+            max_messages=5,
+            reconnect_attempts=2,
+            reconnect_backoff=0.2,
+            recv_timeout=0.5,
+            replay_file="",
+            log_file="",
+            json_output=False,
+        )
+
+        def fake_ws_url_builder(base_url):
+            self.assertEqual(base_url, "https://demo-api.kalshi.co")
+            return "wss://demo-api.kalshi.co/trade-api/ws/v2"
+
+        def fake_ws_headers_builder(key_id, private_key):
+            self.assertEqual(key_id, "id")
+            self.assertIsNotNone(private_key)
+            return {"KALSHI-ACCESS-KEY": "id"}
+
+        def fake_subscribe_builder(*, channels, market_tickers):
+            self.assertEqual(channels, ["ticker"])
+            self.assertEqual(market_tickers, ["ABC-YES"])
+            return {"id": 1, "cmd": "subscribe", "params": {"channels": channels}}
+
+        def fake_live_runner(**kwargs):
+            called.update(kwargs)
+            return [
+                {
+                    "ts": "2026-02-21T00:00:00Z",
+                    "type": "ticker",
+                    "market_ticker": "ABC-YES",
+                    "yes_bid": 12,
+                    "yes_ask": 88,
+                }
+            ]
+
+        code = cli._run_stream(
+            args,
+            env={"KALSHI_KEY_ID": "id", "KALSHI_KEY_FILE": "/tmp/key.pem"},
+            printer=printed.append,
+            key_loader=lambda _path: object(),
+            ws_url_builder=fake_ws_url_builder,
+            ws_headers_builder=fake_ws_headers_builder,
+            subscribe_builder=fake_subscribe_builder,
+            live_runner=fake_live_runner,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(called["duration_s"], 3.0)
+        self.assertEqual(called["max_messages"], 5)
+        self.assertIn("Kalshi WS Stream", printed[0])
+
     def test_legacy_flags_default_to_order_subcommand(self) -> None:
         normalized = cli._normalize_legacy_args(
             ["--ticker", "ABC", "--yes-price", "10"]

@@ -11,6 +11,11 @@
   - `set -a; source .env.local; set +a`
   - `scripts/kalshi_api_matrix.sh`
   - Output artifact: `logs/api_matrix_<UTC>.txt`
+- Run live WebSocket stream smoke:
+  - `set -a; source .env.local; set +a`
+  - `python3 -m kalshi_demo.cli stream --duration 10 --max-messages 20 --json`
+- Replay captured stream events:
+  - `python3 -m kalshi_demo.cli stream --replay-file logs/kalshi_demo_events.jsonl --max-messages 20 --json`
 - Probe endpoint latency:
   - `python3 -m kalshi_demo.cli latency --runs 20`
 - Run 15-minute dry-run soak:

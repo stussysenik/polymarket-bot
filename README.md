@@ -45,6 +45,7 @@ python3 -m kalshi_demo.cli api --host 127.0.0.1 --port 8765
 - `order`: place demo order
 - `markets`: fetch open markets
 - `watch`: terminal market watch loop
+- `stream`: Kalshi WebSocket live stream or replay
 - `analytics`: summarize JSONL events
 - `latency`: endpoint latency probes
 - `soak`: repeated dry-run/execute loop

@@ -30,6 +30,14 @@ from .terminal_view import (
     render_header,
     render_table,
 )
+from .ws_stream import (
+    WSStreamError,
+    build_subscribe_command,
+    build_ws_auth_headers,
+    build_ws_url,
+    load_replay_events,
+    run_live_events,
+)
 
 
 def _add_compact_json_flag(parser: argparse.ArgumentParser) -> None:
@@ -113,6 +121,79 @@ def _add_watch_parser(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument(
         "--timeout", type=float, default=5.0, help="HTTP timeout seconds"
     )
+
+
+def _add_stream_parser(subparsers: argparse._SubParsersAction) -> None:
+    parser = subparsers.add_parser(
+        "stream",
+        help="Stream Kalshi WebSocket events (live or replay)",
+    )
+    parser.add_argument(
+        "--base-url",
+        default="https://demo-api.kalshi.co",
+        help="Kalshi base URL used to derive WS endpoint",
+    )
+    parser.add_argument(
+        "--channel",
+        dest="channels",
+        action="append",
+        default=["ticker"],
+        help="Subscription channel (repeatable)",
+    )
+    parser.add_argument(
+        "--ticker",
+        dest="tickers",
+        action="append",
+        default=[],
+        help="Market ticker filter (repeatable)",
+    )
+    parser.add_argument(
+        "--duration",
+        type=float,
+        default=20.0,
+        help="Live stream duration in seconds",
+    )
+    parser.add_argument(
+        "--max-messages",
+        type=int,
+        default=50,
+        help="Maximum messages to collect",
+    )
+    parser.add_argument(
+        "--reconnect-attempts",
+        type=int,
+        default=3,
+        help="Reconnect attempts on transient stream failures",
+    )
+    parser.add_argument(
+        "--reconnect-backoff",
+        type=float,
+        default=0.25,
+        help="Initial reconnect backoff seconds (exponential)",
+    )
+    parser.add_argument(
+        "--recv-timeout",
+        type=float,
+        default=1.0,
+        help="Receive timeout seconds per WS recv call",
+    )
+    parser.add_argument(
+        "--replay-file",
+        default="",
+        help="JSONL file to replay instead of live WS",
+    )
+    parser.add_argument(
+        "--log-file",
+        default="logs/kalshi_demo_events.jsonl",
+        help="Append stream events to this JSONL path (empty disables logging)",
+    )
+    parser.add_argument(
+        "--json",
+        dest="json_output",
+        action="store_true",
+        help="Print machine-readable stream payload",
+    )
+    _add_compact_json_flag(parser)
 
 
 def _add_analytics_parser(subparsers: argparse._SubParsersAction) -> None:
@@ -494,6 +575,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_order_parser(subparsers)
     _add_markets_parser(subparsers)
     _add_watch_parser(subparsers)
+    _add_stream_parser(subparsers)
     _add_analytics_parser(subparsers)
     _add_latency_parser(subparsers)
     _add_soak_parser(subparsers)
@@ -1431,6 +1513,127 @@ def _run_watch(
         return 1
 
 
+def _run_stream(
+    args: argparse.Namespace,
+    *,
+    env: Mapping[str, str] = os.environ,
+    printer: Callable[[str], None] = print,
+    key_loader=load_private_key,
+    ws_url_builder=build_ws_url,
+    ws_headers_builder=build_ws_auth_headers,
+    subscribe_builder=build_subscribe_command,
+    live_runner=run_live_events,
+    replay_loader=load_replay_events,
+    event_logger=append_event,
+) -> int:
+    if args.duration <= 0:
+        printer("Error: duration must be > 0.")
+        return 1
+    if args.max_messages <= 0:
+        printer("Error: max-messages must be > 0.")
+        return 1
+    if args.reconnect_attempts < 0:
+        printer("Error: reconnect-attempts must be >= 0.")
+        return 1
+    if args.reconnect_backoff < 0:
+        printer("Error: reconnect-backoff must be >= 0.")
+        return 1
+    if args.recv_timeout <= 0:
+        printer("Error: recv-timeout must be > 0.")
+        return 1
+
+    log_path = str(getattr(args, "log_file", "") or "").strip()
+    replay_file = str(getattr(args, "replay_file", "") or "").strip()
+
+    if replay_file:
+        try:
+            events = replay_loader(replay_file, limit=args.max_messages)
+        except (OSError, ValueError) as exc:
+            printer(f"Error: replay load failed: {exc}")
+            return 1
+        mode = "replay"
+    else:
+        key_id = env.get("KALSHI_KEY_ID", "").strip()
+        key_path = env.get("KALSHI_KEY_FILE", "").strip()
+        if not key_id or not key_path:
+            printer("Error: KALSHI_KEY_ID and KALSHI_KEY_FILE must be set.")
+            return 2
+
+        try:
+            private_key = key_loader(key_path)
+            ws_url = ws_url_builder(args.base_url)
+            headers = ws_headers_builder(key_id, private_key)
+            subscribe_command = subscribe_builder(
+                channels=args.channels,
+                market_tickers=args.tickers,
+            )
+            events = live_runner(
+                ws_url=ws_url,
+                headers=headers,
+                subscribe_command=subscribe_command,
+                duration_s=float(args.duration),
+                max_messages=int(args.max_messages),
+                reconnect_attempts=int(args.reconnect_attempts),
+                reconnect_backoff_s=float(args.reconnect_backoff),
+                recv_timeout_s=float(args.recv_timeout),
+            )
+        except (WSStreamError, ExecutionError, OSError, TypeError, ValueError) as exc:
+            printer(f"Error: stream failed: {exc}")
+            return 1
+        mode = "live"
+
+    if log_path:
+        for event in events:
+            try:
+                event_logger(
+                    log_path,
+                    {
+                        "ts": str(event.get("ts") or _now_utc_iso()),
+                        "kind": "stream",
+                        "stream_type": str(event.get("type", "")),
+                        "ticker": str(event.get("market_ticker", "")),
+                        "yes_bid": event.get("yes_bid"),
+                        "yes_ask": event.get("yes_ask"),
+                        "price": event.get("price"),
+                        "count": event.get("count"),
+                        "raw": event.get("raw", {}),
+                    },
+                )
+            except Exception:
+                # Logging should never fail command flow.
+                pass
+
+    payload = {"mode": mode, "count": len(events), "events": events}
+    if getattr(args, "json_output", False):
+        printer(_json_out(args, payload))
+        return 0
+
+    subtitle = f"{mode} count={len(events)}"
+    printer(render_header("Kalshi WS Stream", subtitle, width=72))
+    rows = [
+        [
+            str(e.get("ts", "")),
+            str(e.get("type", "")),
+            str(e.get("market_ticker", "")),
+            str(e.get("yes_bid", "")),
+            str(e.get("yes_ask", "")),
+            str(e.get("price", "")),
+            str(e.get("count", "")),
+        ]
+        for e in events
+    ]
+    if rows:
+        printer(
+            render_table(
+                ["ts", "type", "ticker", "yes_bid", "yes_ask", "price", "count"],
+                rows,
+            )
+        )
+    else:
+        printer("No stream events collected.")
+    return 0
+
+
 def _normalize_legacy_args(argv: Sequence[str]) -> Sequence[str]:
     if not argv:
         return argv
@@ -1438,6 +1641,7 @@ def _normalize_legacy_args(argv: Sequence[str]) -> Sequence[str]:
         "order",
         "markets",
         "watch",
+        "stream",
         "analytics",
         "latency",
         "soak",
@@ -1469,6 +1673,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_markets(args)
     if args.command == "watch":
         return _run_watch(args)
+    if args.command == "stream":
+        return _run_stream(args)
     if args.command == "analytics":
         return _run_analytics(args)
     if args.command == "latency":

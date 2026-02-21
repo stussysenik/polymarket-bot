@@ -23,6 +23,8 @@
 ```bash
 python3 -m kalshi_demo.cli markets --limit 10
 python3 -m kalshi_demo.cli watch --limit 5 --interval 1.0
+python3 -m kalshi_demo.cli stream --duration 10 --max-messages 20 --json
+python3 -m kalshi_demo.cli stream --replay-file logs/kalshi_demo_events.jsonl --max-messages 20 --json
 python3 -m kalshi_demo.cli order --ticker "<TICKER>" --yes-price 10 --count 1
 python3 -m kalshi_demo.cli analytics --tail 30
 python3 -m kalshi_demo.cli latency --runs 20
