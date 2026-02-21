@@ -17,7 +17,6 @@ class PayloadTests(unittest.TestCase):
         self.assertEqual(payload["count"], 1)
         self.assertEqual(payload["side"], "yes")
         self.assertEqual(payload["ticker"], "KXINFLA-26FEB-T2.99")
-        self.assertEqual(payload["type"], "limit")
         self.assertEqual(payload["yes_price"], 10)
 
     def test_build_limit_yes_order_payload_rejects_invalid_input(self) -> None:

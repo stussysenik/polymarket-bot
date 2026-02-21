@@ -27,7 +27,6 @@ class ExecutionTests(unittest.TestCase):
             "count": 1,
             "side": "yes",
             "ticker": "KXINFLA-26FEB-T2.99",
-            "type": "limit",
             "yes_price": 10,
         }
 
@@ -87,6 +86,76 @@ class ExecutionTests(unittest.TestCase):
                 private_key=self.private_key,
                 payload=self.payload,
                 transport=fake_transport,
+            )
+
+    def test_submit_demo_order_retries_retryable_status_then_succeeds(self) -> None:
+        calls = {"count": 0}
+        sleeps = []
+
+        def fake_sleep(duration):
+            sleeps.append(duration)
+
+        def fake_transport(_url, _payload, _headers, _timeout):
+            calls["count"] += 1
+            if calls["count"] < 3:
+                return _FakeResponse(status_code=503, body={"error": "busy"})
+            return _FakeResponse(status_code=201, body={"order": {"id": "ok"}})
+
+        result = submit_demo_order(
+            key_id="demo-key-id",
+            private_key=self.private_key,
+            payload=self.payload,
+            transport=fake_transport,
+            max_retries=2,
+            retry_backoff_seconds=0.01,
+            sleep_fn=fake_sleep,
+        )
+
+        self.assertEqual(calls["count"], 3)
+        self.assertEqual(sleeps, [0.01, 0.02])
+        self.assertEqual(result["status_code"], 201)
+
+    def test_submit_demo_order_retries_transport_error_then_succeeds(self) -> None:
+        calls = {"count": 0}
+        sleeps = []
+
+        def fake_sleep(duration):
+            sleeps.append(duration)
+
+        def fake_transport(_url, _payload, _headers, _timeout):
+            calls["count"] += 1
+            if calls["count"] < 2:
+                raise ExecutionError("temporary transport")
+            return _FakeResponse(status_code=201, body={"order": {"id": "ok"}})
+
+        result = submit_demo_order(
+            key_id="demo-key-id",
+            private_key=self.private_key,
+            payload=self.payload,
+            transport=fake_transport,
+            max_retries=2,
+            retry_backoff_seconds=0.05,
+            sleep_fn=fake_sleep,
+        )
+
+        self.assertEqual(calls["count"], 2)
+        self.assertEqual(sleeps, [0.05])
+        self.assertEqual(result["status_code"], 201)
+
+    def test_submit_demo_order_retry_config_validation(self) -> None:
+        with self.assertRaises(ValueError):
+            submit_demo_order(
+                key_id="demo-key-id",
+                private_key=self.private_key,
+                payload=self.payload,
+                max_retries=-1,
+            )
+        with self.assertRaises(ValueError):
+            submit_demo_order(
+                key_id="demo-key-id",
+                private_key=self.private_key,
+                payload=self.payload,
+                retry_backoff_seconds=-0.1,
             )
 
 

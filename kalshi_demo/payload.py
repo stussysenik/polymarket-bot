@@ -31,6 +31,5 @@ def build_limit_yes_order_payload(
         "count": count,
         "side": "yes",
         "ticker": ticker,
-        "type": "limit",
         "yes_price": yes_price,
     }

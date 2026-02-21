@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Protocol
+from typing import Any, Callable, Dict, Protocol, Tuple
 
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 
@@ -83,20 +84,48 @@ def submit_demo_order(
     path: str = ORDER_PATH,
     timeout: float = 5.0,
     transport: Transport = _default_transport,
+    max_retries: int = 2,
+    retry_backoff_seconds: float = 0.1,
+    retry_status_codes: Tuple[int, ...] = (429, 500, 502, 503, 504),
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> Dict[str, Any]:
+    if max_retries < 0:
+        raise ValueError("max_retries must be >= 0.")
+    if retry_backoff_seconds < 0:
+        raise ValueError("retry_backoff_seconds must be >= 0.")
+
     headers = generate_auth_headers(key_id, private_key, "POST", path)
     url = _build_order_url(base_url, path)
 
-    try:
-        response = transport(url, payload, headers, timeout)
-    except ExecutionError:
-        raise
-    except Exception as exc:
-        raise ExecutionError(f"request failed: {exc}") from exc
+    attempt = 0
+    while True:
+        try:
+            response = transport(url, payload, headers, timeout)
+        except ExecutionError:
+            if attempt < max_retries:
+                if retry_backoff_seconds > 0:
+                    sleep_fn(retry_backoff_seconds * (2**attempt))
+                attempt += 1
+                continue
+            raise
+        except Exception as exc:
+            if attempt < max_retries:
+                if retry_backoff_seconds > 0:
+                    sleep_fn(retry_backoff_seconds * (2**attempt))
+                attempt += 1
+                continue
+            raise ExecutionError(f"request failed: {exc}") from exc
 
-    try:
-        body = response.json()
-    except Exception as exc:
-        raise ExecutionError(f"invalid JSON response: {exc}") from exc
+        try:
+            body = response.json()
+        except Exception as exc:
+            raise ExecutionError(f"invalid JSON response: {exc}") from exc
 
-    return {"status_code": int(response.status_code), "body": body}
+        status_code = int(response.status_code)
+        if status_code in retry_status_codes and attempt < max_retries:
+            if retry_backoff_seconds > 0:
+                sleep_fn(retry_backoff_seconds * (2**attempt))
+            attempt += 1
+            continue
+
+        return {"status_code": status_code, "body": body}
