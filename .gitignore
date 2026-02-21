@@ -1,0 +1,45 @@
+# Secrets & credentials
+key.txt
+*.key
+*.pem
+.env
+.env.local
+.env.production
+
+# Logs & runtime artifacts
+logs/
+*.jsonl
+*.log
+
+# Zig build artifacts
+zig_weather/.zig-cache/
+zig_weather/zig-out/
+.zig-cache/
+zig-out/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# DuckDB runtime files
+*.duckdb
+*.duckdb.wal
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Generated dashboards (reproducible from logs)
+kalshi_demo_dashboard.html
